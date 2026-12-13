@@ -6,12 +6,18 @@ import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
 import { pluginsApi } from '@/services/api';
 import { useAuthStore } from '@/stores';
 import { getErrorMessage, isRecord } from '@/utils/helpers';
+import { obfuscateData } from '@/utils/encryption';
 import type { PluginListResponse } from '@/types';
 import {
   collectPluginResourceEntries,
   PLUGIN_RESOURCES_REFRESH_EVENT,
   resolvePluginAssetURL,
 } from './pluginResources';
+import {
+  buildPluginBridgeScript,
+  injectPluginBridge,
+  isSameOriginPluginResource,
+} from './pluginBridge';
 import styles from './PluginResourcePage.module.scss';
 
 const hasStatus = (error: unknown, status: number) => isRecord(error) && error.status === status;
@@ -34,6 +40,8 @@ export function PluginResourcePage() {
   const params = useParams<{ pluginId: string; menuIndex: string }>();
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
   const apiBase = useAuthStore((state) => state.apiBase);
+  const managementKey = useAuthStore((state) => state.managementKey);
+  const [frameDocument, setFrameDocument] = useState('');
 
   const [data, setData] = useState<PluginListResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -87,6 +95,32 @@ export function PluginResourcePage() {
 
   const iframeSrc = resource ? resolvePluginAssetURL(resource.menu.path, apiBase) : '';
 
+  // Kuttysoft: first-party plugin pages share the panel origin, so load the
+  // document and inject a bridge that rewrites management requests to the
+  // selected backend with X-Management-Key (Authorization belongs to the
+  // site Basic auth here). Any failure falls back to the plain iframe.
+  useEffect(() => {
+    setFrameDocument('');
+    if (!iframeSrc || !isSameOriginPluginResource(iframeSrc, window.location.origin)) return;
+    const controller = new AbortController();
+    const url = new URL(iframeSrc, window.location.href);
+    const obfuscatedAuth = managementKey
+      ? obfuscateData(JSON.stringify({ state: { managementKey } }))
+      : '';
+    const bridge = buildPluginBridgeScript({ apiBase, managementKey, obfuscatedAuth });
+    fetch(iframeSrc, { signal: controller.signal, credentials: 'same-origin' })
+      .then(async (response) => {
+        if (!response.ok) return;
+        if (!(response.headers.get('content-type') || '').includes('text/html')) return;
+        const html = await response.text();
+        setFrameDocument(injectPluginBridge(html, url.href, bridge));
+      })
+      .catch(() => {
+        // Keep the plain iframe fallback below.
+      });
+    return () => controller.abort();
+  }, [apiBase, iframeSrc, managementKey]);
+
   return (
     <div className={styles.page}>
       {loading ? (
@@ -115,6 +149,7 @@ export function PluginResourcePage() {
         <iframe
           className={styles.frame}
           src={iframeSrc}
+          srcDoc={frameDocument || undefined}
           title={resource.label}
           referrerPolicy="no-referrer"
           allow="clipboard-read; clipboard-write"
