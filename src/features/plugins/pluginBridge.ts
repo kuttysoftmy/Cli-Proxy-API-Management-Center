@@ -28,26 +28,59 @@ const PLUGIN_BRIDGE_BODY = String.raw`(() => {
     const resolveTarget = (raw) => {
       const text = String(raw || '');
       if (!text) return null;
-      let url;
-      try { url = new URL(text, location.href); } catch (e) { return null; }
-      if (!isManagementPath(url.pathname)) return null;
+      // In a srcDoc iframe location.href is 'about:srcdoc', which cannot
+      // resolve relative URLs. document.baseURI (our injected <base>) can.
+      let url = null;
+      const bases = [
+        typeof document !== 'undefined' ? document.baseURI : '',
+        location.href,
+        base ? base + '/' : ''
+      ];
+      for (let i = 0; i < bases.length && !url; i++) {
+        try { url = new URL(text, bases[i]); } catch (e) {}
+      }
+      if (!url) return null;
+      // The backend may sit behind a path prefix (e.g. /tamilai/v0/management
+      // on the panel origin), so match the management segment anywhere and
+      // re-root it on the selected apiBase (which carries the prefix).
+      const segment = url.pathname.match(/\/(v(?:0|8)\/(?:management|resource)(?:\/|$))/);
+      if (!segment || segment.index === undefined) return null;
       const isAbsolute = /^[a-z][a-z0-9+.-]*:/i.test(text);
       if (isAbsolute && apiOrigin && url.origin !== apiOrigin && url.origin !== panelOrigin) {
         return null;
       }
       if (!base) return null;
-      return base + url.pathname + url.search + url.hash;
+      return base + '/' + segment[1] + url.pathname.slice(segment.index + segment[0].length) + url.search + url.hash;
     };
     const applyAuthHeaders = (headers) => {
       headers.delete('Authorization');
       if (config.managementKey) headers.set('X-Management-Key', config.managementKey);
     };
-    if (config.managementKey && config.obfuscatedAuth && typeof Storage !== 'undefined') {
-      const originalGetItem = Storage.prototype.getItem;
-      Storage.prototype.getItem = function (key) {
-        if (key === 'cli-proxy-auth') return config.obfuscatedAuth;
-        return originalGetItem.call(this, key);
-      };
+    if (config.managementKey && typeof Storage !== 'undefined') {
+      // Recompute the stored-auth snapshot with this document's host: in a
+      // srcDoc iframe location.host differs from the panel host, and plugin
+      // pages deobfuscate with their own host as the salt.
+      let authValue = config.obfuscatedAuth || '';
+      try {
+        const salt = new TextEncoder().encode(
+          'cli-proxy-api-webui::secure-storage|' + location.host
+        );
+        const data = new TextEncoder().encode(
+          JSON.stringify({ state: { managementKey: config.managementKey } })
+        );
+        let binary = '';
+        for (let i = 0; i < data.length; i++) {
+          binary += String.fromCharCode(data[i] ^ salt[i % salt.length]);
+        }
+        authValue = 'enc::v2::' + btoa(binary);
+      } catch (e) {}
+      if (authValue) {
+        const originalGetItem = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (key) {
+          if (key === 'cli-proxy-auth') return authValue;
+          return originalGetItem.call(this, key);
+        };
+      }
     }
     if (typeof window.fetch === 'function') {
       const originalFetch = window.fetch.bind(window);

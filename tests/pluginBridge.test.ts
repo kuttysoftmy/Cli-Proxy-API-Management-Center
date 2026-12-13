@@ -12,7 +12,16 @@ const OBFUSCATED_AUTH = 'enc::v2::Zml4dHVyZQ==';
 
 type FetchCapture = { input: unknown; init: unknown };
 
-const runBridge = (overrides: { managementKey?: string; obfuscatedAuth?: string } = {}) => {
+const runBridge = (
+  overrides: {
+    managementKey?: string;
+    obfuscatedAuth?: string;
+    apiBase?: string;
+    locationHref?: string;
+    locationHost?: string;
+    documentBaseURI?: string;
+  } = {}
+) => {
   class FakeStorage {
     private readonly values = new Map<string, string>();
     getItem(key: string): string | null {
@@ -51,12 +60,17 @@ const runBridge = (overrides: { managementKey?: string; obfuscatedAuth?: string 
     },
   };
   const location = {
-    href: `${PANEL_ORIGIN}/#/plugins/example/0`,
-    host: 'panel.example',
+    href: overrides.locationHref ?? `${PANEL_ORIGIN}/#/plugins/example/0`,
+    host: overrides.locationHost ?? 'panel.example',
     origin: PANEL_ORIGIN,
   };
+  const documentFake = {
+    baseURI:
+      overrides.documentBaseURI ??
+      'https://backend.example:8317/v0/resource/plugins/example/ui',
+  };
   const script = buildPluginBridgeScript({
-    apiBase: API_BASE,
+    apiBase: overrides.apiBase ?? API_BASE,
     managementKey: overrides.managementKey ?? MANAGEMENT_KEY,
     obfuscatedAuth: overrides.obfuscatedAuth ?? OBFUSCATED_AUTH,
   });
@@ -64,12 +78,13 @@ const runBridge = (overrides: { managementKey?: string; obfuscatedAuth?: string 
   const execute = new Function(
     'window',
     'location',
+    'document',
     'Storage',
     'localStorage',
     'XMLHttpRequest',
     inner
   );
-  execute(fakeWindow, location, FakeStorage, storage, FakeXMLHttpRequest);
+  execute(fakeWindow, location, documentFake, FakeStorage, storage, FakeXMLHttpRequest);
   const fetchImpl = fakeWindow.fetch as (input: unknown, init?: RequestInit) => Promise<unknown>;
   return { calls, storage, fetchImpl, FakeXMLHttpRequest };
 };
@@ -137,11 +152,52 @@ describe('kuttysoft plugin bridge', () => {
 
   test('provides the obfuscated auth only when a management key is selected', () => {
     const withKey = runBridge();
-    expect(withKey.storage.getItem('cli-proxy-auth')).toBe(OBFUSCATED_AUTH);
+    const stored = withKey.storage.getItem('cli-proxy-auth') ?? '';
+    // Plugin pages deobfuscate with their own location.host as the salt.
+    const bin = atob(stored.slice('enc::v2::'.length));
+    const salt = new TextEncoder().encode('cli-proxy-api-webui::secure-storage|panel.example');
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i) ^ salt[i % salt.length];
+    const decoded = JSON.parse(new TextDecoder().decode(bytes)) as {
+      state: { managementKey: string };
+    };
+    expect(decoded.state.managementKey).toBe(MANAGEMENT_KEY);
     expect(withKey.storage.getItem('other-key')).toBe('other-value');
 
     const withoutKey = runBridge({ managementKey: '', obfuscatedAuth: '' });
     expect(withoutKey.storage.getItem('cli-proxy-auth')).toBe('ORIGINAL_STORED_AUTH');
+  });
+
+  test('rewrites fetches inside srcDoc (about:srcdoc href) via document.baseURI', async () => {
+    const { calls, fetchImpl } = runBridge({
+      apiBase: 'https://cpa.kuttysoft.com/tamilai',
+      locationHref: 'about:srcdoc',
+      locationHost: '',
+      documentBaseURI:
+        'https://cpa.kuttysoft.com/tamilai/v0/resource/plugins/cpa-request-logs/ui',
+    });
+    await fetchImpl('/v0/management/plugins/cpa-request-logs/entries?limit=200');
+    expect(capturedUrl(calls[0]!)).toBe(
+      'https://cpa.kuttysoft.com/tamilai/v0/management/plugins/cpa-request-logs/entries?limit=200'
+    );
+  });
+
+  test('rewrites already-prefixed absolute management URLs idempotently', async () => {
+    const { calls, fetchImpl } = runBridge({
+      apiBase: 'https://cpa.kuttysoft.com/tamilai',
+      documentBaseURI:
+        'https://cpa.kuttysoft.com/tamilai/v0/resource/plugins/cpa-request-logs/ui',
+    });
+    await fetchImpl(
+      'https://cpa.kuttysoft.com/tamilai/v0/management/plugins/cpa-request-logs/entries?limit=200',
+      { headers: { Authorization: 'Bearer stale-token' } }
+    );
+    expect(capturedUrl(calls[0]!)).toBe(
+      'https://cpa.kuttysoft.com/tamilai/v0/management/plugins/cpa-request-logs/entries?limit=200'
+    );
+    const headers = capturedHeaders(calls[0]!);
+    expect(headers.get('x-management-key')).toBe(MANAGEMENT_KEY);
+    expect(headers.get('authorization')).toBeNull();
   });
 
   test('rewrites XMLHttpRequest management calls and drops Authorization', () => {
