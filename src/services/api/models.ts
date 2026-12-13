@@ -108,8 +108,14 @@ export const modelsApi = {
     }
 
     const resolvedHeaders = { ...headers };
-    if (apiKey && !hasHeader(resolvedHeaders, 'authorization')) {
-      resolvedHeaders.Authorization = `Bearer ${apiKey}`;
+    // Kuttysoft: X-Api-Key keeps Authorization free for the site password
+    // (the proxy accepts both). Skip when the caller already set an auth header.
+    if (
+      apiKey &&
+      !hasHeader(resolvedHeaders, 'authorization') &&
+      !hasHeader(resolvedHeaders, 'x-api-key')
+    ) {
+      resolvedHeaders['X-Api-Key'] = apiKey;
     }
 
     const response = await axios.get(endpoint, {

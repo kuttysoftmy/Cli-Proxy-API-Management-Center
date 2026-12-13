@@ -15,7 +15,7 @@ export async function probeLegacyBackend(apiBase: string, managementKey: string)
 
   try {
     const response = await axios.get<unknown>(`${base}/v0/management/config`, {
-      headers: { Authorization: `Bearer ${managementKey}` },
+      headers: { 'X-Management-Key': managementKey },
       timeout: 3000,
       // This request must not affect the v8 client's auth or version events.
       maxRedirects: 0,

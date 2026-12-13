@@ -56,7 +56,7 @@ test('captured mutation transport preserves the configured timeout', async () =>
 });
 
 describe('v8 management transport', () => {
-  test('uses the v8 prefix, bearer authentication and bare JSON scalar writes', async () => {
+  test('uses the v8 prefix, X-Management-Key authentication and bare JSON scalar writes', async () => {
     apiClient.setConfig({
       apiBase: 'https://proxy.invalid/gateway/v8/management',
       managementKey: 'fixture-only',
@@ -64,7 +64,8 @@ describe('v8 management transport', () => {
     const adapter: AxiosAdapter = async (config) => {
       expect(config.baseURL).toBe('https://proxy.invalid/gateway/v8/management');
       expect(config.url).toBe('/config/observability/logs/debug');
-      expect(config.headers.Authorization).toBe('Bearer fixture-only');
+      expect(config.headers.Authorization).toBeUndefined();
+      expect(config.headers['X-Management-Key']).toBe('fixture-only');
       expect(config.data).toBe('false');
       return { data: { status: 'ok' }, status: 200, statusText: 'OK', headers: {}, config };
     };
@@ -116,7 +117,8 @@ test('captured SIWC transport keeps original credentials and suppresses stale ev
   apiClient.setConfig({ apiBase: 'https://new.invalid', managementKey: 'new-fixture' });
   const adapter: AxiosAdapter = async (config) => {
     expect(config.baseURL).toBe('https://original.invalid/v8/management');
-    expect(config.headers.Authorization).toBe('Bearer original-fixture');
+    expect(config.headers.Authorization).toBeUndefined();
+    expect(config.headers['X-Management-Key']).toBe('original-fixture');
     return {
       data: {},
       status: 200,

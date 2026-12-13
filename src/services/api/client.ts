@@ -137,9 +137,11 @@ class ApiClient {
         // Set baseURL
         config.baseURL = this.apiBase;
 
-        // Add authorization header
+        // Kuttysoft: send the management key as X-Management-Key so the
+        // Authorization header stays free for the panel site password
+        // (cpa.kuttysoft.com is behind Basic auth). The backend accepts both.
         if (this.managementKey) {
-          config.headers.Authorization = `Bearer ${this.managementKey}`;
+          config.headers['X-Management-Key'] = this.managementKey;
         }
 
         return config;

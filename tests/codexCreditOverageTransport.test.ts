@@ -57,7 +57,7 @@ describe('Codex credit overage connection isolation', () => {
     installAdapter(async (config) => {
       sent.push({
         base: config.baseURL,
-        key: config.headers.Authorization,
+        key: config.headers['X-Management-Key'],
         authIndex: JSON.parse(config.data as string).authIndex,
       });
       expect(config.url).toBe('/requests/api-call');
@@ -75,7 +75,7 @@ describe('Codex credit overage connection isolation', () => {
     expect(sent).toEqual([
       {
         base: 'https://original.invalid/v8/management',
-        key: 'Bearer original-fixture',
+        key: 'original-fixture',
         authIndex: 'fixture-index',
       },
     ]);

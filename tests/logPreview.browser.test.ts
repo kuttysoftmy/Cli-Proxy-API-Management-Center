@@ -20,7 +20,7 @@ test.skipIf(!origin || !playwright)(
           if (!(input instanceof Request) || !input.url.endsWith('/errors/fixture.log')) {
             return fetch(input, init);
           }
-          if (input.headers.get('Authorization') !== 'Bearer fixture') throw Error('Missing auth');
+          if (input.headers.get('X-Management-Key') !== 'fixture') throw Error('Missing auth');
           if (++attempts === 1) {
             document.body.dataset.preview = 'pending';
             return new Promise((_, reject) =>

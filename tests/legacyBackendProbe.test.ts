@@ -58,7 +58,7 @@ describe('legacy backend login diagnostic', () => {
     expect(probe).toHaveBeenCalledTimes(1);
     expect(probe).toHaveBeenCalledWith(
       'https://proxy.invalid/gateway/v0/management/config',
-      expect.objectContaining({ headers: { Authorization: 'Bearer fixture-only' }, timeout: 3000 })
+      expect.objectContaining({ headers: { 'X-Management-Key': 'fixture-only' }, timeout: 3000 })
     );
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
